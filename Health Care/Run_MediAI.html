@@ -1,0 +1,1553 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MediAI - Standalone Premium AI Healthcare Assistant</title>
+  
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Chart.js via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  
+  <!-- Lucide Icons via CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              light: '#E0F2FE',
+              DEFAULT: '#0EA5E9',
+              dark: '#0369A1',
+            },
+            royal: {
+              50: '#F5F3FF',
+              500: '#8B5CF6',
+              600: '#7C3AED',
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            outfit: ['Outfit', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      transition: background-color 0.3s, color 0.3s;
+    }
+    .glass-card {
+      backdrop-filter: blur(12px);
+      background-color: rgba(255, 255, 255, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+    .dark .glass-card {
+      background-color: rgba(17, 22, 37, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.3);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="h-full bg-slate-50 text-slate-800 dark:bg-[#0B0F19] dark:text-slate-200 antialiased overflow-x-hidden">
+
+  <!-- Loader overlay -->
+  <div id="global-loader" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-900/40 dark:bg-black/60 backdrop-blur-sm">
+    <div class="glass-card p-8 rounded-2xl flex flex-col items-center max-w-sm text-center shadow-2xl">
+      <div class="h-12 w-12 rounded-full border-4 border-sky-500/20 border-t-sky-500 animate-spin mb-4"></div>
+      <h3 class="font-outfit font-bold text-lg text-slate-800 dark:text-white mb-1">MediAI Analysis</h3>
+      <p id="loader-message" class="text-xs text-slate-400 font-semibold">Correlating clinical insights safely...</p>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="global-toast" class="fixed top-5 right-5 z-50 hidden items-center p-4 rounded-xl border backdrop-blur-md shadow-lg max-w-sm transition-all duration-300 transform translate-y-[-20px] opacity-0">
+    <div id="toast-icon-container" class="flex-shrink-0 mr-3"></div>
+    <div id="toast-text" class="flex-grow font-medium text-xs pr-4"></div>
+    <button onclick="hideToast()" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+      <i data-lucide="x" class="h-4 w-4"></i>
+    </button>
+  </div>
+
+  <!-- Root App container -->
+  <div id="app" class="h-full"></div>
+
+  <!-- Client-side SPA engine -->
+  <script>
+    const API_URL = 'http://localhost:5000';
+    
+    // Core state management
+    const state = {
+      user: null,
+      token: localStorage.getItem('token'),
+      activePage: 'landing', // landing, auth, dashboard, symptoms, chat, diet, report, tracker, history, profile
+      darkMode: localStorage.getItem('theme') === 'dark',
+      chatHistory: [],
+      chatId: null,
+      historyItems: [],
+      todayTrack: {
+        water_intake: 0,
+        sleep_hours: 0.0,
+        exercise_minutes: 0,
+        weight: 0.0,
+        goals: { water: 2500, sleep: 8.0, exercise: 30 }
+      },
+      authMode: 'login' // 'login', 'register', 'forgot'
+    };
+
+    // Initialize layout
+    window.addEventListener('DOMContentLoaded', async () => {
+      syncTheme();
+      if (state.token) {
+        await hydrateUser();
+      }
+      renderApp();
+      lucide.createIcons();
+    });
+
+    const syncTheme = () => {
+      if (state.darkMode) {
+        document.documentElement.classList.add('dark');
+        localStorage.setItem('theme', 'dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+        localStorage.setItem('theme', 'light');
+      }
+    };
+
+    const toggleTheme = () => {
+      state.darkMode = !state.darkMode;
+      syncTheme();
+      renderApp();
+    };
+
+    const showLoader = (msg = "Analyzing clinical factors safely...") => {
+      document.getElementById('loader-message').innerText = msg;
+      document.getElementById('global-loader').classList.remove('hidden');
+      document.getElementById('global-loader').classList.add('flex');
+    };
+
+    const hideLoader = () => {
+      document.getElementById('global-loader').classList.add('hidden');
+      document.getElementById('global-loader').classList.remove('flex');
+    };
+
+    const showToast = (msg, type = 'success') => {
+      const toast = document.getElementById('global-toast');
+      const text = document.getElementById('toast-text');
+      const iconContainer = document.getElementById('toast-icon-container');
+      
+      text.innerText = msg;
+      
+      let classes = '';
+      let icon = '';
+      if (type === 'success') {
+        classes = 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-200/50 text-emerald-800 dark:text-emerald-200';
+        icon = '<i data-lucide="check-circle" class="h-5 w-5 text-emerald-500"></i>';
+      } else if (type === 'error') {
+        classes = 'bg-rose-50/90 dark:bg-rose-950/40 border-rose-200/50 text-rose-800 dark:text-rose-200';
+        icon = '<i data-lucide="alert-circle" class="h-5 w-5 text-rose-500"></i>';
+      } else {
+        classes = 'bg-sky-50/90 dark:bg-sky-950/40 border-sky-200/50 text-sky-850 dark:text-sky-200';
+        icon = '<i data-lucide="info" class="h-5 w-5 text-sky-500"></i>';
+      }
+
+      toast.className = `fixed top-5 right-5 z-50 flex items-center p-4 rounded-xl border backdrop-blur-md shadow-lg max-w-sm transition-all duration-300 transform translate-y-0 opacity-100 ${classes}`;
+      iconContainer.innerHTML = icon;
+      lucide.createIcons();
+
+      setTimeout(hideToast, 4000);
+    };
+
+    const hideToast = () => {
+      const toast = document.getElementById('global-toast');
+      toast.classList.add('opacity-0', 'translate-y-[-20px]');
+      setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 300);
+    };
+
+    const request = async (endpoint, options = {}) => {
+      const headers = {};
+      if (!options.isFormData) {
+        headers['Content-Type'] = 'application/json';
+      }
+      if (state.token) {
+        headers['Authorization'] = `Bearer ${state.token}`;
+      }
+
+      const fetchOptions = {
+        method: options.method || 'GET',
+        headers: { ...headers, ...options.headers }
+      };
+
+      if (options.body) {
+        fetchOptions.body = options.isFormData ? options.body : JSON.stringify(options.body);
+      }
+
+      try {
+        const response = await fetch(`${API_URL}${endpoint}`, fetchOptions);
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || 'Server error occurred.');
+        }
+        return data;
+      } catch (err) {
+        console.error(err);
+        throw err;
+      }
+    };
+
+    const fetchTodayTrack = async () => {
+      try {
+        const todayStr = new Date().toISOString().split('T')[0];
+        const todayTrack = await request(`/health-track?date=${todayStr}`);
+        if (todayTrack && !todayTrack.error) {
+          state.todayTrack = todayTrack;
+        }
+      } catch (e) {
+        console.error("Failed to fetch today's tracking stats:", e);
+      }
+    };
+
+    const hydrateUser = async () => {
+      try {
+        const userProfile = await request('/profile');
+        state.user = userProfile;
+        
+        await fetchTodayTrack();
+        
+        if (state.activePage === 'landing' || state.activePage === 'auth') {
+          state.activePage = 'dashboard';
+        }
+      } catch (e) {
+        console.error("Hydration expired:", e);
+        handleLogout();
+      }
+    };
+
+    const handleLogout = () => {
+      localStorage.removeItem('token');
+      state.token = null;
+      state.user = null;
+      state.activePage = 'landing';
+      showToast("Logged out successfully.", "info");
+      renderApp();
+    };
+
+    // Client-side markdown processor
+    const formatMarkdown = (txt) => {
+      if (!txt) return '';
+      let parsed = txt;
+      parsed = parsed.replace(/\*\*(.*?)\*\*/g, '<strong class="font-bold text-slate-800 dark:text-white">$1</strong>');
+      parsed = parsed.replace(/^##\s+(.*?)$/gm, '<h4 class="font-outfit font-extrabold text-base text-slate-850 dark:text-white mt-6 mb-3 pb-1 border-b border-slate-100 dark:border-slate-800">$1</h4>');
+      parsed = parsed.replace(/^###\s+(.*?)$/gm, '<h5 class="font-outfit font-bold text-sm text-slate-850 dark:text-white mt-4 mb-2">$1</h5>');
+      parsed = parsed.replace(/^[-*]\s+(.*?)$/gm, '<li class="ml-5 list-disc text-sm text-slate-600 dark:text-slate-355 leading-relaxed my-1.5 font-medium">$1</li>');
+
+      // Table mapping
+      parsed = parsed.replace(/(\|.*?\|)\n(\|[-:| ]+?\|)\n/g, '<div class="overflow-x-auto my-4 border border-slate-200 dark:border-slate-800 rounded-xl"><table class="w-full text-sm text-left border-collapse">$1');
+      parsed = parsed.split('\n').map(line => {
+        if (line.trim().startsWith('|') && line.trim().endsWith('|')) {
+          const cells = line.split('|').filter(c => c !== '').map(c => c.trim());
+          const isHeader = line.includes('Biomarker') || line.includes('Test') || line.includes('Value');
+          const tag = isHeader ? 'th' : 'td';
+          const classes = isHeader 
+            ? 'py-3 px-4 bg-slate-100 dark:bg-slate-800 font-bold border-b border-slate-200 dark:border-slate-700 text-slate-700 dark:text-white' 
+            : 'py-2.5 px-4 border-b border-slate-100 dark:border-slate-800 text-slate-650 dark:text-slate-350';
+          
+          let rowContent = cells.map(c => `<${tag} class="${classes}">${c}</${tag}>`).join('');
+          return `<tr>${rowContent}</tr>`;
+        }
+        return line;
+      }).join('\n');
+      if (parsed.includes('<tr>')) parsed += '</table></div>';
+
+      parsed = parsed.split('\n').map(line => {
+        if (line.trim().startsWith('<h') || line.trim().startsWith('<li') || line.trim().startsWith('<tr') || line.trim().startsWith('<td') || line.trim().startsWith('<th') || line.trim().startsWith('<div') || line.trim().startsWith('</div') || line.trim().startsWith('<table') || line.trim().startsWith('</table') || line.trim() === '') return line;
+        return `<p class="text-sm text-slate-600 dark:text-slate-355 leading-relaxed my-2 font-medium">${line}</p>`;
+      }).join('\n');
+
+      return parsed;
+    };
+
+    // Render global page wrappers
+    const renderApp = () => {
+      const root = document.getElementById('app');
+      
+      if (state.activePage === 'landing') {
+        root.innerHTML = renderLandingPage();
+      } else if (state.activePage === 'auth') {
+        root.innerHTML = renderAuthPage();
+      } else {
+        // Render Protected Dashboard view (Sidebar + Header + Screen Body)
+        root.innerHTML = `
+          <div class="flex h-screen w-screen overflow-hidden bg-slate-50 dark:bg-[#0B0F19]">
+            ${renderSidebar()}
+            <div class="flex-grow flex flex-col h-full overflow-hidden">
+              ${renderNavbar()}
+              <main class="flex-grow overflow-y-auto px-6 py-6 md:px-8 bg-slate-50 dark:bg-[#0B0F19]">
+
+                
+                <div class="max-w-6xl mx-auto py-2" id="screen-container">
+                  ${renderActiveScreen()}
+                </div>
+              </main>
+            </div>
+          </div>
+        `;
+        
+        // Post-render lifecycle hooks (e.g. init ChartJS)
+        if (state.activePage === 'dashboard') {
+          setTimeout(initDashboardCharts, 100);
+        }
+      }
+      
+      lucide.createIcons();
+    };
+
+    const navigateTo = (pageName) => {
+      hideLoader(); // Auto-dismiss loader on page changes to prevent overlays sticking
+      state.activePage = pageName;
+      renderApp();
+    };
+
+    // Landing Screen template
+    const renderLandingPage = () => `
+      <div class="min-h-screen relative bg-[#F8FAFC] text-slate-800 font-sans overflow-hidden">
+        <!-- Glowing Background Blur Orbs (Soft Pastels) -->
+        <div class="absolute top-[-15%] left-[-15%] w-[60%] h-[60%] rounded-full bg-gradient-to-tr from-sky-300/25 to-blue-400/25 blur-[120px] pointer-events-none animate-pulse"></div>
+        <div class="absolute bottom-[-15%] right-[-15%] w-[60%] h-[60%] rounded-full bg-gradient-to-tr from-purple-300/30 to-indigo-400/30 blur-[120px] pointer-events-none animate-pulse" style="animation-duration: 9s;"></div>
+        
+        <header class="h-20 max-w-7xl mx-auto px-6 flex items-center justify-between relative z-10">
+          <div class="flex items-center gap-3 cursor-pointer group" onclick="navigateTo('landing')">
+            <div class="bg-gradient-to-tr from-sky-400 to-blue-600 p-2.5 rounded-xl text-white shadow-md shadow-sky-500/10 group-hover:scale-105 transition-all duration-300">
+              <i data-lucide="heart-pulse" class="h-5.5 w-5.5 animate-pulse"></i>
+            </div>
+            <span class="font-outfit font-black text-2xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-sky-400 via-blue-500 to-royal-500">
+              MediAI
+            </span>
+          </div>
+          <button onclick="navigateTo('auth')" class="py-2.5 px-6 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white text-xs font-bold shadow-md shadow-sky-500/10 hover:shadow-sky-500/20 hover:scale-[1.01] active:scale-95 transition-all duration-200">
+            ${state.token ? 'Enter Dashboard' : 'Sign In'}
+          </button>
+        </header>
+
+        <section class="max-w-7xl mx-auto px-6 pt-12 pb-24 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center relative z-10">
+          <div class="lg:col-span-7 space-y-6 text-center lg:text-left">
+            <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-sky-500/10 text-sky-600 text-[10px] font-bold w-fit mx-auto lg:mx-0 shadow-sm border border-sky-500/20">
+              <i data-lucide="sparkles" class="h-3.5 w-3.5 text-sky-500 animate-spin" style="animation-duration: 4s;"></i>
+              PREMIUM AI HEALTHCARE ASSISTANT
+            </div>
+            <h2 class="font-outfit font-black text-4xl md:text-5xl lg:text-6xl text-slate-800 leading-tight">
+              Your AI-Powered <br>
+              <span class="bg-clip-text text-transparent bg-gradient-to-r from-sky-400 via-blue-500 to-royal-500">Wellness Companion</span>
+            </h2>
+            <p class="text-xs md:text-sm text-slate-550 max-w-xl leading-relaxed font-semibold">
+              Symptom analysis, digital lab report translation, and customized healthy diet charts. Secure, private SQLite logs.
+            </p>
+            
+            <!-- Beautiful Light Glassmorphic Features Grid -->
+            <div class="grid grid-cols-3 gap-4 py-3 max-w-xl mx-auto lg:mx-0">
+              <div class="backdrop-blur-md bg-white/60 border border-white/80 p-3 rounded-2xl shadow-[0_8px_30px_rgba(15,23,42,0.03)] flex flex-col justify-between h-20 text-left hover:scale-[1.02] transition-all duration-300">
+                <div class="text-sky-500"><i data-lucide="activity" class="h-4.5 w-4.5 animate-pulse"></i></div>
+                <div>
+                  <span class="font-outfit font-black text-slate-800 text-[12px] block leading-none">Symptoms</span>
+                  <span class="text-[8px] text-slate-500 font-bold uppercase tracking-wider">Clinical Guidance</span>
+                </div>
+              </div>
+              
+              <div class="backdrop-blur-md bg-white/60 border border-white/80 p-3 rounded-2xl shadow-[0_8px_30px_rgba(15,23,42,0.03)] flex flex-col justify-between h-20 text-left hover:scale-[1.02] transition-all duration-300">
+                <div class="text-emerald-500"><i data-lucide="file-text" class="h-4.5 w-4.5"></i></div>
+                <div>
+                  <span class="font-outfit font-black text-slate-800 text-[12px] block leading-none">Report Explainer</span>
+                  <span class="text-[8px] text-slate-500 font-bold uppercase tracking-wider">Biomarker Translation</span>
+                </div>
+              </div>
+
+              <div class="backdrop-blur-md bg-white/60 border border-white/80 p-3 rounded-2xl shadow-[0_8px_30px_rgba(15,23,42,0.03)] flex flex-col justify-between h-20 text-left hover:scale-[1.02] transition-all duration-300">
+                <div class="text-purple-500"><i data-lucide="utensils" class="h-4.5 w-4.5"></i></div>
+                <div>
+                  <span class="font-outfit font-black text-slate-800 text-[12px] block leading-none">Diet Planner</span>
+                  <span class="text-[8px] text-slate-500 font-bold uppercase tracking-wider">Healthy Meal Plans</span>
+                </div>
+              </div>
+            </div>
+
+            <button onclick="navigateTo('auth')" class="py-4 px-8 rounded-xl bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white font-black text-xs shadow-lg shadow-sky-500/15 hover:shadow-sky-500/35 hover:scale-[1.02] active:scale-95 transition-all duration-300 flex items-center justify-center gap-2 mx-auto lg:mx-0">
+              Get Started for Free <i data-lucide="arrow-right" class="h-4.5 w-4.5"></i>
+            </button>
+          </div>
+
+          <div class="lg:col-span-5 flex flex-col gap-6 w-full max-w-md mx-auto relative z-10">
+            <!-- Glowing Background Orb just behind the cards -->
+            <div class="absolute inset-0 bg-gradient-to-tr from-sky-400 to-royal-500 rounded-full blur-[90px] opacity-15 pointer-events-none animate-pulse"></div>
+
+            <!-- Card 1: Active Biometrics Live Tracker -->
+            <div class="relative backdrop-blur-2xl bg-white/50 border border-white/80 p-6 rounded-[2rem] shadow-[0_20px_40px_rgba(15,23,42,0.04)] flex flex-col gap-4 text-left transition-all duration-300 hover:translate-y-[-2px] hover:shadow-[0_25px_50px_rgba(15,23,42,0.06)] text-slate-800">
+              <div class="flex items-center justify-between border-b border-slate-200/50 pb-3.5">
+                <div class="flex items-center gap-3">
+                  <div class="bg-gradient-to-tr from-sky-400 to-blue-500 p-2 rounded-xl text-white shadow-md shadow-sky-500/10">
+                    <i data-lucide="activity" class="h-4.5 w-4.5 animate-pulse"></i>
+                  </div>
+                  <div>
+                    <h4 class="font-outfit font-black text-slate-805 text-xs">Biometric Center</h4>
+                    <p class="text-[8px] text-slate-400 font-bold uppercase tracking-wider">Active Health Parameters</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping"></span>
+                  <span class="text-[8px] font-extrabold text-emerald-600 uppercase">Live Sync</span>
+                </div>
+              </div>
+
+              <!-- Metrics Mockup Grid -->
+              <div class="grid grid-cols-2 gap-3">
+                <div class="p-3 rounded-xl bg-white/70 border border-slate-200/40 flex flex-col justify-between h-20">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[8px] font-bold text-slate-400 uppercase tracking-wider">Water Log</span>
+                    <i data-lucide="droplet" class="text-sky-500 h-3.5 w-3.5"></i>
+                  </div>
+                  <div>
+                    <span class="font-outfit font-black text-slate-800 text-sm block leading-none">1,750 ml</span>
+                    <div class="w-full bg-slate-100 h-1 rounded-full mt-1.5 overflow-hidden">
+                      <div class="bg-sky-500 h-full rounded-full" style="width: 70%;"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="p-3 rounded-xl bg-white/70 border border-slate-200/40 flex flex-col justify-between h-20">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[8px] font-bold text-slate-400 uppercase tracking-wider">Rest Log</span>
+                    <i data-lucide="bed" class="text-royal-500 h-3.5 w-3.5"></i>
+                  </div>
+                  <div>
+                    <span class="font-outfit font-black text-slate-800 text-sm block leading-none">7.2 hrs</span>
+                    <div class="w-full bg-slate-100 h-1 rounded-full mt-1.5 overflow-hidden">
+                      <div class="bg-royal-500 h-full rounded-full" style="width: 90%;"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="p-3 rounded-xl bg-white/70 border border-slate-200/40 flex flex-col justify-between h-20">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[8px] font-bold text-slate-400 uppercase tracking-wider">Active Burn</span>
+                    <i data-lucide="flame" class="text-rose-500 h-3.5 w-3.5 animate-bounce"></i>
+                  </div>
+                  <div>
+                    <span class="font-outfit font-black text-slate-800 text-sm block leading-none">380 kcal</span>
+                    <div class="w-full bg-slate-100 h-1 rounded-full mt-1.5 overflow-hidden">
+                      <div class="bg-rose-500 h-full rounded-full" style="width: 65%;"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="p-3 rounded-xl bg-white/70 border border-slate-200/40 flex flex-col justify-between h-20">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[8px] font-bold text-slate-400 uppercase tracking-wider">Workout Log</span>
+                    <i data-lucide="trending-up" class="text-emerald-500 h-3.5 w-3.5"></i>
+                  </div>
+                  <div>
+                    <span class="font-outfit font-black text-slate-800 text-sm block leading-none">25 mins</span>
+                    <div class="w-full bg-slate-100 h-1 rounded-full mt-1.5 overflow-hidden">
+                      <div class="bg-emerald-500 h-full rounded-full" style="width: 83%;"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Card 2: AI MediAssistant Live Empowering Chat Mockup -->
+            <div class="relative backdrop-blur-2xl bg-white/50 border border-white/80 p-5 rounded-[2rem] shadow-[0_20px_40px_rgba(15,23,42,0.04)] flex flex-col gap-3.5 text-left transition-all duration-300 hover:translate-y-[-2px] hover:shadow-[0_25px_50px_rgba(15,23,42,0.06)] text-slate-800">
+              <div class="flex items-center gap-2.5 border-b border-slate-200/50 pb-2.5">
+                <div class="bg-gradient-to-tr from-purple-400 to-indigo-500 p-2 rounded-xl text-white shadow-md shadow-indigo-500/10">
+                  <i data-lucide="bot" class="h-4.5 w-4.5 animate-pulse"></i>
+                </div>
+                <div>
+                  <h4 class="font-outfit font-black text-slate-808 text-xs">Empathetic Health Chat</h4>
+                  <p class="text-[8px] text-slate-400 font-bold uppercase tracking-wider">MediAI Assistant</p>
+                </div>
+              </div>
+
+              <!-- Interactive Simulated Chat Dialog bubbles -->
+              <div class="space-y-2.5">
+                <div class="flex items-start gap-2.5 max-w-[90%]">
+                  <div class="h-6 w-6 rounded-lg bg-sky-500/10 text-sky-600 flex items-center justify-center font-outfit text-[8px] font-black select-none">U</div>
+                  <div class="p-2.5 rounded-2xl rounded-tl-none bg-white/70 border border-slate-200/30 text-[10px] text-slate-700 font-semibold leading-normal">
+                    Why do I feel fatigued in the late afternoon?
+                  </div>
+                </div>
+
+                <div class="flex items-start gap-2.5 max-w-[95%] ml-auto flex-row-reverse">
+                  <div class="h-6 w-6 rounded-lg bg-gradient-to-tr from-sky-400 to-blue-500 text-white flex items-center justify-center font-outfit text-[8px] font-black select-none shadow-sm">AI</div>
+                  <div class="p-2.5 rounded-2xl rounded-tr-none bg-sky-500/5 border border-sky-500/10 text-[10px] text-slate-750 font-bold leading-normal">
+                    A late afternoon dip is often related to a post-lunch cortisol curve or mild hydration deficiency. Try swapping heavy carbs for a high-protein snack and sipping 250ml of cool water.
+                  </div>
+                </div>
+              </div>
+
+              <div class="p-3 rounded-xl bg-gradient-to-r from-sky-500/5 to-indigo-500/5 border border-slate-200/60 flex items-center gap-3">
+                <div class="bg-indigo-500/10 text-indigo-500 p-1.5 rounded-lg">
+                  <i data-lucide="sparkles" class="h-4.5 w-4.5 animate-pulse text-indigo-600"></i>
+                </div>
+                <p class="text-[10px] text-slate-550 leading-relaxed font-bold">
+                  Analyzes symptoms, decodes lab results in seconds, and updates your personalized wellness goals.
+                </p>
+              </div>
+            </div>
+
+            <!-- Card 3: Wellness Score & Summary Quotient -->
+            <div class="relative backdrop-blur-2xl bg-white/50 border border-white/80 p-4.5 rounded-[1.75rem] shadow-[0_20px_40px_rgba(15,23,42,0.04)] flex items-center justify-between text-left transition-all duration-300 hover:translate-y-[-2px] hover:shadow-[0_25px_50px_rgba(15,23,42,0.06)] text-slate-800">
+              <div class="flex items-center gap-3">
+                <div class="bg-emerald-500/10 p-2 rounded-xl text-emerald-500">
+                  <i data-lucide="check-circle" class="h-4.5 w-4.5 text-emerald-500 animate-pulse"></i>
+                </div>
+                <div>
+                  <h4 class="font-outfit font-black text-slate-808 text-xs">Wellness Index</h4>
+                  <p class="text-[8px] text-slate-400 font-bold uppercase tracking-wider">Calculated Score Trend</p>
+                </div>
+              </div>
+              <div class="text-right">
+                <span class="font-outfit font-black text-slate-800 text-lg">94%</span>
+                <span class="text-[8px] font-bold text-emerald-600 bg-emerald-500/10 px-2 py-0.5 rounded-full uppercase block mt-0.5">Optimal</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    `;
+
+    // Sidebar & Navbar templates
+    const renderSidebar = () => {
+      const items = [
+        { name: 'Dashboard', page: 'dashboard', icon: 'layout-dashboard' },
+        { name: 'Symptom Analyzer', page: 'symptoms', icon: 'activity' },
+        { name: 'AI Health Chat', page: 'chat', icon: 'message-square' },
+        { name: 'Diet Planner', page: 'diet', icon: 'utensils' },
+        { name: 'Report Analyzer', page: 'report', icon: 'file-text' },
+        { name: 'Health Tracker', page: 'tracker', icon: 'trending-up' },
+        { name: 'Medical History', page: 'history', icon: 'history' },
+        { name: 'Profile Page', page: 'profile', icon: 'user' }
+      ];
+
+      return `
+        <aside class="w-72 flex-shrink-0 hidden lg:flex flex-col h-full bg-white dark:bg-[#111625] border-r border-slate-200 dark:border-slate-800">
+          <div class="h-20 flex items-center gap-3 px-6 border-b border-slate-200 dark:border-slate-800">
+            <div class="bg-sky-500/10 dark:bg-sky-500/20 p-2 rounded-xl text-sky-500">
+              <i data-lucide="heart-pulse" class="h-6 w-6"></i>
+            </div>
+            <span class="font-outfit font-extrabold text-2xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-sky-400 via-blue-500 to-royal-500">
+              MediAI
+            </span>
+          </div>
+
+          <nav class="flex-grow py-6 px-4 space-y-1.5 overflow-y-auto">
+            ${items.map(i => `
+              <button onclick="navigateTo('${i.page}')" class="w-full flex items-center gap-3.5 px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 ${
+                state.activePage === i.page 
+                  ? 'bg-gradient-to-r from-sky-500/10 to-blue-500/10 text-sky-600 dark:text-sky-400 border-l-4 border-sky-500 shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/40 hover:text-slate-800'
+              }">
+                <i data-lucide="${i.icon}" class="h-5 w-5"></i>
+                <span>${i.name}</span>
+              </button>
+            `).join('')}
+          </nav>
+
+          <div class="p-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            <div class="flex items-center gap-2">
+              <button onclick="toggleTheme()" class="flex-grow py-2 px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-50 font-semibold text-xs flex justify-center gap-1.5 items-center">
+                ${state.darkMode ? '<i data-lucide="sun" class="h-4 w-4 text-amber-500"></i> Light' : '<i data-lucide="moon" class="h-4 w-4 text-royal-500"></i> Dark'}
+              </button>
+              <button onclick="handleLogout()" class="py-2 px-4 rounded-xl border border-rose-200 text-rose-500 hover:bg-rose-50 font-semibold text-xs flex items-center gap-1.5">
+                <i data-lucide="log-out" class="h-4 w-4"></i>
+                Exit
+              </button>
+            </div>
+          </div>
+        </aside>
+      `;
+    };
+
+    const renderNavbar = () => `
+      <header class="h-20 w-full flex items-center justify-between px-6 bg-white/80 dark:bg-[#111625]/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30">
+        <h1 class="font-outfit font-bold text-xl md:text-2xl text-slate-800 dark:text-white capitalize">
+          ${state.activePage.replace('_', ' ')} Panel
+        </h1>
+        <div class="flex items-center gap-3">
+          <div class="h-10 w-10 rounded-xl bg-gradient-to-tr from-sky-400 to-royal-500 flex items-center justify-center font-outfit font-bold text-white shadow-md select-none">
+            ${state.user?.name ? state.user.name[0].toUpperCase() : 'U'}
+          </div>
+        </div>
+      </header>
+    `;
+
+    // Auth screen template
+    const renderAuthPage = () => {
+      const isLogin = state.authMode === 'login';
+      
+      return `
+        <div class="min-h-screen relative flex items-center justify-center bg-[#F8FAFC] text-slate-800 overflow-hidden p-4">
+          <!-- Glowing Background Orbs -->
+          <div class="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-gradient-to-tr from-sky-300/20 to-blue-400/20 blur-[100px] pointer-events-none animate-pulse"></div>
+          <div class="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-gradient-to-tr from-purple-300/25 to-royal-400/25 blur-[100px] pointer-events-none animate-pulse" style="animation-duration: 8s;"></div>
+          
+          <div class="w-full max-w-md relative z-10">
+            <!-- Brand Header -->
+            <div class="flex flex-col items-center justify-center gap-3 mb-8 cursor-pointer group" onclick="navigateTo('landing')">
+              <div class="bg-gradient-to-tr from-sky-400 to-blue-600 p-3 rounded-2xl text-white shadow-lg shadow-sky-500/20 group-hover:scale-105 transition-all duration-300">
+                <i data-lucide="heart-pulse" class="h-7 w-7 animate-pulse"></i>
+              </div>
+              <div class="text-center">
+                <span class="font-outfit font-black text-3xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-sky-400 via-blue-500 to-royal-500">
+                  MediAI
+                </span>
+                <p class="text-[9px] text-slate-400 font-bold uppercase tracking-widest mt-1">Premium Healthcare Workspace</p>
+              </div>
+            </div>
+
+            <!-- Main Glassmorphic Card (Frosted White Glass) -->
+            <div class="backdrop-blur-xl bg-white/50 border border-white/70 p-8 md:p-10 rounded-[2.5rem] shadow-[0_25px_50px_-12px_rgba(15,23,42,0.06)] transition-all duration-550 text-slate-800">
+              ${isLogin ? `
+                <div class="space-y-6">
+                  <div class="space-y-1 text-center">
+                    <h3 class="font-outfit font-extrabold text-2xl text-slate-850">Welcome Back</h3>
+                    <p class="text-xs text-slate-500 font-semibold">Enter your secure credentials to continue.</p>
+                  </div>
+                  <form onsubmit="handleAuthSubmit(event, 'login')" class="space-y-4">
+                    <div class="space-y-1.5">
+                      <label class="text-[10px] font-bold text-slate-500 tracking-wider block uppercase">Email Address</label>
+                      <div class="relative group">
+                        <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-sky-500 transition-colors">
+                          <i data-lucide="mail" class="h-4 w-4"></i>
+                        </div>
+                        <input type="email" id="auth-email" required placeholder="john@example.com" class="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-200/80 bg-white/60 text-xs font-semibold outline-none focus:ring-4 focus:ring-sky-500/10 focus:border-sky-500 focus:bg-white text-slate-800 transition-all placeholder:text-slate-400" />
+                      </div>
+                    </div>
+                    <div class="space-y-1.5">
+                      <label class="text-[10px] font-bold text-slate-500 tracking-wider block uppercase">Password</label>
+                      <div class="relative group">
+                        <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-sky-500 transition-colors">
+                          <i data-lucide="lock" class="h-4 w-4"></i>
+                        </div>
+                        <input type="password" id="auth-password" required placeholder="••••••••" class="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-200/80 bg-white/60 text-xs font-semibold outline-none focus:ring-4 focus:ring-sky-500/10 focus:border-sky-500 focus:bg-white text-slate-800 transition-all placeholder:text-slate-400" />
+                      </div>
+                    </div>
+                    <button type="submit" class="w-full mt-3 py-4 rounded-xl bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-750 text-white font-extrabold text-[11px] uppercase tracking-wider shadow-lg shadow-sky-500/20 hover:shadow-xl hover:shadow-sky-500/40 hover:scale-[1.02] active:scale-95 transition-all duration-300 flex items-center justify-center gap-2.5">
+                      <span>Enter Secure Workspace</span>
+                      <i data-lucide="shield-check" class="h-4.5 w-4.5 text-sky-200"></i>
+                    </button>
+                  </form>
+                  
+                  <p class="text-center text-xs text-slate-500 font-semibold pt-1">
+                    New to MediAI? <span onclick="toggleAuthMode('register')" class="text-sky-600 hover:text-sky-700 hover:underline cursor-pointer font-bold transition-all">Register Free</span>
+                  </p>
+                </div>
+              ` : `
+                <div class="space-y-6">
+                  <div class="space-y-1 text-center">
+                    <h3 class="font-outfit font-extrabold text-2xl text-slate-850">Create Account</h3>
+                    <p class="text-xs text-slate-500 font-semibold">Join MediAI today for clinical assistant support.</p>
+                  </div>
+                  <form onsubmit="handleAuthSubmit(event, 'register')" class="space-y-4">
+                    <div class="space-y-1.5">
+                      <label class="text-[10px] font-bold text-slate-500 tracking-wider block uppercase">Full Name</label>
+                      <div class="relative group">
+                        <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-sky-500 transition-colors">
+                          <i data-lucide="user" class="h-4 w-4"></i>
+                        </div>
+                        <input type="text" id="auth-name" required placeholder="John Doe" class="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-200/80 bg-white/60 text-xs font-semibold outline-none focus:ring-4 focus:ring-sky-500/10 focus:border-sky-500 focus:bg-white text-slate-800 transition-all placeholder:text-slate-400" />
+                      </div>
+                    </div>
+                    <div class="space-y-1.5">
+                      <label class="text-[10px] font-bold text-slate-500 tracking-wider block uppercase">Email Address</label>
+                      <div class="relative group">
+                        <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-sky-500 transition-colors">
+                          <i data-lucide="mail" class="h-4 w-4"></i>
+                        </div>
+                        <input type="email" id="auth-email" required placeholder="john@example.com" class="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-200/80 bg-white/60 text-xs font-semibold outline-none focus:ring-4 focus:ring-sky-500/10 focus:border-sky-500 focus:bg-white text-slate-800 transition-all placeholder:text-slate-400" />
+                      </div>
+                    </div>
+                    <div class="space-y-1.5">
+                      <label class="text-[10px] font-bold text-slate-500 tracking-wider block uppercase">Create Password</label>
+                      <div class="relative group">
+                        <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-sky-500 transition-colors">
+                          <i data-lucide="lock" class="h-4 w-4"></i>
+                        </div>
+                        <input type="password" id="auth-password" required placeholder="••••••••" class="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-200/80 bg-white/60 text-xs font-semibold outline-none focus:ring-4 focus:ring-sky-500/10 focus:border-sky-500 focus:bg-white text-slate-800 transition-all placeholder:text-slate-400" />
+                      </div>
+                    </div>
+                    <button type="submit" class="w-full mt-3 py-4 rounded-xl bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-750 text-white font-extrabold text-[11px] uppercase tracking-wider shadow-lg shadow-sky-500/20 hover:shadow-xl hover:shadow-sky-500/40 hover:scale-[1.02] active:scale-95 transition-all duration-300 flex items-center justify-center gap-2.5">
+                      <span>Create Account Access</span>
+                      <i data-lucide="shield-check" class="h-4.5 w-4.5 text-sky-200"></i>
+                    </button>
+                  </form>
+
+                  <p class="text-center text-xs text-slate-500 font-semibold pt-1">
+                    Already registered? <span onclick="toggleAuthMode('login')" class="text-sky-600 hover:text-sky-700 hover:underline cursor-pointer font-bold transition-all">Sign In</span>
+                  </p>
+                </div>
+              `}
+            </div>
+          </div>
+        </div>
+      `;
+    };
+
+    const toggleAuthMode = (m) => {
+      state.authMode = m;
+      renderApp();
+    };
+
+    const handleAuthSubmit = async (e, type) => {
+      e.preventDefault();
+      const email = document.getElementById('auth-email').value;
+      const password = document.getElementById('auth-password').value;
+      
+      showLoader(type === 'login' ? "Entering workspace safely..." : "Creating secure profile...");
+      try {
+        if (type === 'login') {
+          const res = await request('/login', { method: 'POST', body: { email, password } });
+          localStorage.setItem('token', res.token);
+          state.token = res.token;
+          state.user = res.user;
+          
+          await fetchTodayTrack();
+          
+          showToast("Welcome back! Login successful.");
+          navigateTo('dashboard');
+        } else {
+          const name = document.getElementById('auth-name').value;
+          await request('/register', { method: 'POST', body: { email, password, name } });
+          showToast("Registration successful! Please log in.");
+          state.authMode = 'login';
+          renderApp();
+        }
+      } catch (err) {
+        showToast(err.message || "Credential authentication failed.", "error");
+      } finally {
+        hideLoader();
+      }
+    };
+
+    // Render active workspace page dynamically
+    const renderActiveScreen = () => {
+      switch(state.activePage) {
+        case 'dashboard':
+          return renderDashboardScreen();
+        case 'symptoms':
+          return renderSymptomScreen();
+        case 'chat':
+          return renderChatScreen();
+        case 'diet':
+          return renderDietScreen();
+        case 'report':
+          return renderReportScreen();
+        case 'tracker':
+          return renderTrackerScreen();
+        case 'history':
+          return renderHistoryScreen();
+        case 'profile':
+          return renderProfileScreen();
+        default:
+          return `<h3>Screen Not Configured</h3>`;
+      }
+    };
+
+    // Dashboard view
+    const renderDashboardScreen = () => {
+      // Compute BMI
+      let bmiSection = `
+        <div class="flex-shrink-0 text-center py-3 px-6 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl cursor-pointer" onclick="navigateTo('profile')">
+          <p class="text-[10px] font-bold text-slate-400 uppercase">No BMI Data</p>
+          <p class="text-xs font-bold text-sky-500 mt-1 hover:underline">Setup metrics</p>
+        </div>
+      `;
+      if (state.user?.height && state.user?.weight) {
+        const hM = state.user.height / 100;
+        const bmi = (state.user.weight / (hM * hM)).toFixed(1);
+        let color = 'text-emerald-500';
+        let label = 'Normal';
+        if (bmi < 18.5) { color = 'text-sky-500'; label = 'Underweight'; }
+        else if (bmi >= 25) { color = 'text-amber-500'; label = 'Overweight'; }
+        
+        bmiSection = `
+          <div class="flex-shrink-0 text-center glass-card bg-slate-50/50 dark:bg-slate-800/40 py-3.5 px-6 rounded-2xl border border-slate-100 dark:border-slate-800">
+            <p class="text-[10px] font-bold text-slate-400 uppercase">Calculated BMI</p>
+            <span class="font-outfit font-extrabold text-2xl text-slate-800 dark:text-white block mt-0.5">${bmi}</span>
+            <span class="text-xs font-bold ${color}">${label}</span>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="space-y-6 font-sans">
+          
+          <!-- Banner -->
+          <div class="glass-card relative overflow-hidden rounded-3xl p-6 md:p-8 flex flex-col md:flex-row items-center justify-between gap-6 border-white/20 dark:border-slate-800 shadow-md">
+            <div class="space-y-2 text-center md:text-left">
+              <h2 class="font-outfit font-extrabold text-2xl text-slate-800 dark:text-white">Hello, ${state.user?.name || 'User'}!</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400 font-semibold max-w-md">Verify your metrics, calculate calories, or trigger quick logs below.</p>
+            </div>
+            ${bmiSection}
+          </div>
+
+          <!-- Quick Metrics widgets -->
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div class="glass-card p-5 rounded-2xl flex flex-col justify-between h-36">
+              <div class="flex items-center justify-between">
+                <span class="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Water Intake</span>
+                <i data-lucide="droplet" class="text-sky-500 h-5 w-5"></i>
+              </div>
+              <div>
+                <span class="font-outfit font-extrabold text-xl text-slate-800 dark:text-white block">${state.todayTrack.water_intake} ml</span>
+                <span class="text-[9px] text-slate-400">Target: ${state.todayTrack.goals.water} ml</span>
+              </div>
+            </div>
+            
+            <div class="glass-card p-5 rounded-2xl flex flex-col justify-between h-36">
+              <div class="flex items-center justify-between">
+                <span class="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Sleep Hours</span>
+                <i data-lucide="bed" class="text-royal-500 h-5 w-5"></i>
+              </div>
+              <div>
+                <span class="font-outfit font-extrabold text-xl text-slate-800 dark:text-white block">${state.todayTrack.sleep_hours} hrs</span>
+                <span class="text-[9px] text-slate-400">Target: ${state.todayTrack.goals.sleep} hrs</span>
+              </div>
+            </div>
+
+            <div class="glass-card p-5 rounded-2xl flex flex-col justify-between h-36">
+              <div class="flex items-center justify-between">
+                <span class="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Workout</span>
+                <i data-lucide="activity" class="text-emerald-500 h-5 w-5"></i>
+              </div>
+              <div>
+                <span class="font-outfit font-extrabold text-xl text-slate-800 dark:text-white block">${state.todayTrack.exercise_minutes} mins</span>
+                <span class="text-[9px] text-slate-400">Target: ${state.todayTrack.goals.exercise} mins</span>
+              </div>
+            </div>
+
+            <div class="glass-card p-5 rounded-2xl flex flex-col justify-between h-36">
+              <div class="flex items-center justify-between">
+                <span class="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Body Weight</span>
+                <i data-lucide="scale" class="text-blue-500 h-5 w-5"></i>
+              </div>
+              <div>
+                <span class="font-outfit font-extrabold text-xl text-slate-800 dark:text-white block">${state.todayTrack.weight > 0 ? state.todayTrack.weight + ' kg' : 'N/A'}</span>
+                <span class="text-[9px] text-slate-400">Target: ${state.user?.weight || 'N/A'} kg</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dynamic Weekly Histograms -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="glass-card p-6 rounded-2xl">
+              <h4 class="font-outfit font-bold text-sm text-slate-800 dark:text-white pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">Hydration Weekly History</h4>
+              <div class="h-60 relative">
+                <canvas id="weekly-water-chart"></canvas>
+              </div>
+            </div>
+            <div class="glass-card p-6 rounded-2xl">
+              <h4 class="font-outfit font-bold text-sm text-slate-800 dark:text-white pb-3 border-b border-slate-100 dark:border-slate-800 mb-4">Rest Cycles Weekly Trend</h4>
+              <div class="h-60 relative">
+                <canvas id="weekly-sleep-chart"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- Quick launcher grid -->
+          <div class="glass-card p-6 rounded-2xl shadow-md border-white/20">
+            <h4 class="font-outfit font-bold text-sm text-slate-800 dark:text-white pb-3 border-b border-slate-150 dark:border-slate-800 mb-4">Launch Clinical AI Tools</h4>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <button onclick="navigateTo('symptoms')" class="py-3 px-4 rounded-xl bg-sky-500/5 hover:bg-sky-500/10 border border-sky-500/10 text-sky-600 dark:text-sky-400 font-bold text-xs flex items-center justify-between transition-all">
+                <span>AI Symptom Analyzer</span>
+                <i data-lucide="arrow-right" class="h-4 w-4"></i>
+              </button>
+              <button onclick="navigateTo('report')" class="py-3 px-4 rounded-xl bg-blue-500/5 hover:bg-blue-500/10 border border-blue-500/10 text-blue-600 dark:text-blue-400 font-bold text-xs flex items-center justify-between transition-all">
+                <span>Medical Report Explainer</span>
+                <i data-lucide="arrow-right" class="h-4 w-4"></i>
+              </button>
+              <button onclick="navigateTo('diet')" class="py-3 px-4 rounded-xl bg-emerald-500/5 hover:bg-emerald-500/10 border border-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold text-xs flex items-center justify-between transition-all">
+                <span>AI Diet Planner</span>
+                <i data-lucide="arrow-right" class="h-4 w-4"></i>
+              </button>
+            </div>
+          </div>
+
+        </div>
+      `;
+    };
+
+    // Dashboard Charts setup
+    const initDashboardCharts = async () => {
+      let trackerLogs = [];
+      try {
+        trackerLogs = await request('/health-track?limit=7');
+      } catch (err) {
+        console.error("No active tracking history logs found:", err);
+      }
+
+      const activeLogs = trackerLogs.length > 0 ? trackerLogs : [
+        { date: "Mon", water_intake: 1500, sleep_hours: 6.0 },
+        { date: "Tue", water_intake: 2200, sleep_hours: 7.0 },
+        { date: "Wed", water_intake: 2500, sleep_hours: 8.0 },
+        { date: "Thu", water_intake: 1800, sleep_hours: 6.5 },
+        { date: "Fri", water_intake: 2700, sleep_hours: 7.5 },
+        { date: "Sat", water_intake: 2600, sleep_hours: 8.5 },
+        { date: "Sun", water_intake: state.todayTrack.water_intake || 2000, sleep_hours: state.todayTrack.sleep_hours || 7.0 }
+      ];
+
+      const labels = activeLogs.map(l => l.date);
+
+      // Hydration Bar Chart
+      new Chart(document.getElementById('weekly-water-chart'), {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            label: 'Water (ml)',
+            data: activeLogs.map(l => l.water_intake),
+            backgroundColor: '#0EA5E9',
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { y: { grid: { color: 'rgba(148, 163, 184, 0.1)' } }, x: { grid: { display: false } } }
+        }
+      });
+
+      // Sleep Line Chart
+      new Chart(document.getElementById('weekly-sleep-chart'), {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [{
+            label: 'Sleep (hours)',
+            data: activeLogs.map(l => l.sleep_hours),
+            borderColor: '#8B5CF6',
+            backgroundColor: 'rgba(139, 92, 246, 0.1)',
+            fill: true,
+            tension: 0.35
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { y: { grid: { color: 'rgba(148, 163, 184, 0.1)' } }, x: { grid: { display: false } } }
+        }
+      });
+    };
+
+    // Symptoms Screen
+    const renderSymptomScreen = () => `
+      <div class="glass-card p-6 md:p-8 rounded-3xl border-white/20 dark:border-slate-800 shadow-xl space-y-6">
+        <div class="space-y-1 border-b border-slate-100 dark:border-slate-800 pb-4">
+          <h3 class="font-outfit font-extrabold text-lg text-slate-800 dark:text-white flex items-center gap-2">
+            <i data-lucide="activity" class="text-sky-500 h-5 w-5 animate-pulse"></i>
+            AI Clinical Symptoms Analyzer
+          </h3>
+          <p class="text-xs text-slate-400">Describe your symptoms naturally. fallbacks are loaded from your profile.</p>
+        </div>
+
+        <form onsubmit="handleSymptomsSubmit(event)" class="space-y-5">
+          <div class="space-y-1.5">
+            <label class="text-[10px] font-bold text-slate-400 block uppercase">Enter Symptoms Details</label>
+            <textarea id="sym-text" required rows="4" placeholder="E.g., fever, mild chest congestion, fatigue for past 2 days." class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none focus:ring-2 focus:ring-sky-500 transition-all"></textarea>
+          </div>
+
+          <div class="grid grid-cols-2 gap-4">
+            <div class="space-y-1.5">
+              <label class="text-[10px] font-bold text-slate-400 block uppercase">Age</label>
+              <input type="number" id="sym-age" value="${state.user?.age || ''}" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none" />
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-[10px] font-bold text-slate-400 block uppercase">Gender</label>
+              <select id="sym-gender" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none cursor-pointer">
+                <option value="">Choose Gender</option>
+                <option value="Male" ${state.user?.gender === 'Male' ? 'selected' : ''}>Male</option>
+                <option value="Female" ${state.user?.gender === 'Female' ? 'selected' : ''}>Female</option>
+                <option value="Other" ${state.user?.gender === 'Other' ? 'selected' : ''}>Other</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="text-[10px] font-bold text-slate-400 block uppercase">Medical History (Chronic illness, Allergies)</label>
+            <input type="text" id="sym-history" value="${state.user?.medical_history || ''}" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none" />
+          </div>
+
+          <button type="submit" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-bold text-xs shadow-md">
+            Analyze Symptoms safely
+          </button>
+        </form>
+
+        <div id="symptoms-result-container" class="hidden space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <div class="flex items-center gap-2 text-emerald-500 font-bold text-sm">
+            <i data-lucide="check-circle" class="h-5 w-5"></i>
+            <span>Report Generated Successfully</span>
+          </div>
+          <div id="symptoms-markdown-body" class="p-6 rounded-2xl bg-slate-50/50 dark:bg-[#0E1322] border border-slate-100 dark:border-slate-850 prose dark:prose-invert max-w-none text-sm leading-relaxed"></div>
+        </div>
+      </div>
+    `;
+
+    const handleSymptomsSubmit = async (e) => {
+      e.preventDefault();
+      const symptoms = document.getElementById('sym-text').value;
+      const age = document.getElementById('sym-age').value;
+      const gender = document.getElementById('sym-gender').value;
+      const medical_history = document.getElementById('sym-history').value;
+
+      showLoader("Consulting AI clinical standards...");
+      try {
+        const res = await request('/analyze-symptoms', {
+          method: 'POST',
+          body: { symptoms, age: age ? parseInt(age) : null, gender, medical_history }
+        });
+        
+        document.getElementById('symptoms-result-container').classList.remove('hidden');
+        document.getElementById('symptoms-markdown-body').innerHTML = formatMarkdown(res.analysis);
+        showToast("Analysis report compiled!");
+        lucide.createIcons();
+      } catch (err) {
+        showToast(err.message || "Failed to analyze symptoms.", "error");
+      } finally {
+        hideLoader();
+      }
+    };
+
+    // Chat Screen
+    const renderChatScreen = () => {
+      return `
+        <div class="h-[calc(100vh-14rem)] flex flex-col glass-card rounded-3xl border-white/20 dark:border-slate-800 shadow-xl overflow-hidden">
+          <div class="py-4 px-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-white/50">
+            <div class="flex items-center gap-2 text-sky-500 font-bold text-sm">
+              <i data-lucide="bot" class="h-5 w-5 animate-pulse"></i>
+              <span>Interactive Health Chatbot</span>
+            </div>
+            <button onclick="clearChatLog()" class="text-slate-400 hover:text-rose-500 transition-all p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+              <i data-lucide="trash-2" class="h-4.5 w-4.5"></i>
+            </button>
+          </div>
+
+          <div id="chat-messages-box" class="flex-grow overflow-y-auto p-6 space-y-4 bg-slate-50/20 dark:bg-slate-900/10">
+            ${state.chatHistory.length === 0 ? `
+              <div class="flex items-start gap-3.5 max-w-[85%]">
+                <div class="h-8 w-8 rounded-lg bg-gradient-to-tr from-sky-500 to-royal-600 flex items-center justify-center font-outfit text-white font-bold text-xs select-none">AI</div>
+                <div class="p-4 rounded-2xl rounded-tl-none bg-white dark:bg-[#111625] border border-slate-200 dark:border-slate-800/80 text-sm text-slate-700 dark:text-slate-200">
+                  Hello! I am MediAI, your health and wellness chatbot assistant. Ask me general fitness, workout strategies, or explain physiology safely!
+                </div>
+              </div>
+            ` : state.chatHistory.map(m => `
+              <div class="flex items-start gap-3.5 max-w-[85%] ${m.role === 'user' ? 'ml-auto flex-row-reverse' : 'mr-auto'}">
+                <div class="h-8 w-8 rounded-lg bg-gradient-to-tr ${m.role === 'user' ? 'from-sky-400 to-blue-500' : 'from-sky-500 to-royal-600'} flex items-center justify-center font-outfit text-white font-bold text-xs select-none">
+                  ${m.role === 'user' ? 'U' : 'AI'}
+                </div>
+                <div class="p-4 rounded-2xl ${m.role === 'user' ? 'bg-sky-50/80 border-sky-100 text-sky-850 dark:bg-sky-950/20' : 'bg-white dark:bg-[#111625] border-slate-200 dark:border-slate-800/80'} border text-sm text-slate-700 dark:text-slate-200">
+                  ${m.content.replace(/\n/g, '<br>')}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <form onsubmit="handleSendChatMessage(event)" class="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3 bg-white/40">
+            <input type="text" id="chat-input" required placeholder="Ask a health or workout question..." class="flex-grow py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-semibold outline-none focus:ring-2 focus:ring-sky-500 transition-all" />
+            <button type="submit" class="p-3 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-md flex-shrink-0">
+              <i data-lucide="send" class="h-4.5 w-4.5"></i>
+            </button>
+          </form>
+        </div>
+      `;
+    };
+
+    const clearChatLog = () => {
+      state.chatHistory = [];
+      state.chatId = null;
+      renderApp();
+      showToast("Conversation cleared.", "info");
+    };
+
+    const handleSendChatMessage = async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('chat-input');
+      const msg = input.value.trim();
+      if (!msg) return;
+      
+      input.value = '';
+      state.chatHistory.push({ role: 'user', content: msg });
+      renderApp();
+
+      // Show typing indicator in UI manually
+      const messagesBox = document.getElementById('chat-messages-box');
+      messagesBox.innerHTML += `
+        <div id="typing-indicator" class="flex items-start gap-3.5 max-w-[85%] mr-auto">
+          <div class="h-8 w-8 rounded-lg bg-gradient-to-tr from-sky-500 to-royal-600 flex items-center justify-center font-outfit text-white font-bold text-xs select-none">AI</div>
+          <div class="p-4 rounded-2xl rounded-tl-none bg-white dark:bg-[#111625] border border-slate-250 dark:border-slate-800 text-xs text-slate-450 animate-pulse">Typing...</div>
+        </div>
+      `;
+      messagesBox.scrollTop = messagesBox.scrollHeight;
+
+      try {
+        const res = await request('/health-chat', {
+          method: 'POST',
+          body: { message: msg, history: state.chatHistory.slice(0, -1), chat_id: state.chatId }
+        });
+        state.chatHistory.push({ role: 'assistant', content: res.response });
+        if (res.chat_id) state.chatId = res.chat_id;
+        renderApp();
+      } catch (err) {
+        showToast(err.message || "Failed to query chatbot.", "error");
+        state.chatHistory.pop();
+        renderApp();
+      }
+    };
+
+    // Diet Planner Screen
+    const renderDietScreen = () => `
+      <div class="glass-card p-6 md:p-8 rounded-3xl border-white/20 dark:border-slate-800 shadow-xl space-y-6">
+        <div class="space-y-1 border-b border-slate-100 dark:border-slate-800 pb-4">
+          <h3 class="font-outfit font-extrabold text-lg text-slate-800 dark:text-white flex items-center gap-2">
+            <i data-lucide="utensils" class="text-sky-500 h-5 w-5 animate-pulse"></i>
+            AI Diet & Wellness Planner
+          </h3>
+          <p class="text-xs text-slate-400">Personalize calorie goals, TDEE, and daily food outline structures instantly.</p>
+        </div>
+
+        <form onsubmit="handleDietSubmit(event)" class="space-y-5">
+          <div class="grid grid-cols-3 gap-4">
+            <div class="space-y-1.5">
+              <label class="text-[10px] font-bold text-slate-400 block uppercase">Height (cm)</label>
+              <input type="number" id="diet-height" required value="${state.user?.height || ''}" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none" />
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-[10px] font-bold text-slate-400 block uppercase">Weight (kg)</label>
+              <input type="number" id="diet-weight" required value="${state.user?.weight || ''}" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none" />
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-[10px] font-bold text-slate-400 block uppercase">Age</label>
+              <input type="number" id="diet-age" required value="${state.user?.age || ''}" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none" />
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="text-[10px] font-bold text-slate-400 block uppercase">Primary Fitness Target</label>
+            <select id="diet-goal" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none cursor-pointer">
+              <option value="Weight Loss">Weight Loss (Caloric Deficit)</option>
+              <option value="Muscle Gain">Muscle Gain (Caloric Surplus)</option>
+              <option value="Maintenance">Maintenance (TDEE balance)</option>
+              <option value="Healthy Lifestyle">Healthy Lifestyle & Wellness</option>
+            </select>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="text-[10px] font-bold text-slate-400 block uppercase">Restrictions & Food Allergies (Optional)</label>
+            <textarea id="diet-pref" placeholder="E.g. Vegetarian, keto style, no nuts, gluten-free." rows="2" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none focus:ring-2 focus:ring-sky-500 transition-all"></textarea>
+          </div>
+
+          <button type="submit" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-bold text-xs shadow-md">
+            Generate Healthy Meal Plans
+          </button>
+        </form>
+
+        <div id="diet-result-container" class="hidden space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <div class="flex items-center gap-2 text-emerald-500 font-bold text-sm">
+            <i data-lucide="check-circle" class="h-5 w-5"></i>
+            <span>Diet plan compiled successfully</span>
+          </div>
+          <div id="diet-markdown-body" class="p-6 rounded-2xl bg-slate-50/50 dark:bg-[#0E1322] border border-slate-100 dark:border-slate-850 prose dark:prose-invert max-w-none text-sm leading-relaxed"></div>
+        </div>
+      </div>
+    `;
+
+    const handleDietSubmit = async (e) => {
+      e.preventDefault();
+      const height = document.getElementById('diet-height').value;
+      const weight = document.getElementById('diet-weight').value;
+      const age = document.getElementById('diet-age').value;
+      const goal = document.getElementById('diet-goal').value;
+      const pref = document.getElementById('diet-pref').value;
+
+      showLoader("Formulating macronutrient parameters...");
+      try {
+        const res = await request('/generate-diet', {
+          method: 'POST',
+          body: { height: parseFloat(height), weight: parseFloat(weight), age: parseInt(age), fitness_goal: goal, food_preferences: pref }
+        });
+        document.getElementById('diet-result-container').classList.remove('hidden');
+        document.getElementById('diet-markdown-body').innerHTML = formatMarkdown(res.diet_plan);
+        showToast("Personalized diet plan registered!");
+        lucide.createIcons();
+      } catch (err) {
+        showToast(err.message || "Failed to formulate diet.", "error");
+      } finally {
+        hideLoader();
+      }
+    };
+
+    // Report Analyzer Screen
+    const renderReportScreen = () => `
+      <div class="glass-card p-6 md:p-8 rounded-3xl border-white/20 dark:border-slate-800 shadow-xl space-y-6">
+        <div class="space-y-1 border-b border-slate-100 dark:border-slate-800 pb-4">
+          <h3 class="font-outfit font-extrabold text-lg text-slate-800 dark:text-white flex items-center gap-2">
+            <i data-lucide="file-text" class="text-sky-500 h-5 w-5 animate-pulse"></i>
+            Medical Report Explainer
+          </h3>
+          <p class="text-xs text-slate-400">Upload blood panel images (JPEG/PNG) or digital PDFs for plain English translations.</p>
+        </div>
+
+        <form onsubmit="handleReportSubmit(event)" class="space-y-5">
+          <div class="border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-3xl p-10 text-center relative hover:border-sky-500 transition-all bg-slate-50/20 dark:bg-slate-900/10">
+            <input type="file" id="report-file" required accept=".pdf,image/jpeg,image/png" class="absolute inset-0 opacity-0 cursor-pointer" onchange="handleFileChange(this)" />
+            <div id="upload-prompt" class="space-y-4">
+              <div class="p-3 bg-sky-500/10 rounded-full w-fit mx-auto text-sky-500">
+                <i data-lucide="upload" class="h-6 w-6"></i>
+              </div>
+              <div>
+                <p class="text-xs font-bold text-slate-700 dark:text-slate-300">Click or drag your medical document here</p>
+                <p class="text-[9px] text-slate-400 mt-1">Accepts PDF or scans up to 10MB.</p>
+              </div>
+            </div>
+            <div id="file-chosen-prompt" class="hidden text-xs font-bold text-sky-500 items-center justify-center gap-2">
+              <i data-lucide="check-circle" class="h-4.5 w-4.5 text-emerald-500"></i>
+              <span id="chosen-file-name">file_name.pdf</span>
+            </div>
+          </div>
+
+          <button type="submit" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-bold text-xs shadow-md">
+            Translate Lab Report
+          </button>
+        </form>
+
+        <div id="report-result-container" class="hidden space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <div class="flex items-center gap-2 text-emerald-500 font-bold text-sm">
+            <i data-lucide="check-circle" class="h-5 w-5"></i>
+            <span>Document Explainer Output Generated</span>
+          </div>
+          <div id="report-markdown-body" class="p-6 rounded-2xl bg-slate-50/50 dark:bg-[#0E1322] border border-slate-100 dark:border-slate-850 prose dark:prose-invert max-w-none text-sm leading-relaxed"></div>
+        </div>
+      </div>
+    `;
+
+    const handleFileChange = (input) => {
+      if (input.files && input.files[0]) {
+        document.getElementById('upload-prompt').classList.add('hidden');
+        document.getElementById('file-chosen-prompt').classList.remove('hidden');
+        document.getElementById('file-chosen-prompt').classList.add('flex');
+        document.getElementById('chosen-file-name').innerText = input.files[0].name;
+        lucide.createIcons();
+      }
+    };
+
+    const handleReportSubmit = async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('report-file');
+      if (!input.files || !input.files[0]) return;
+
+      const formData = new FormData();
+      formData.append('file', input.files[0]);
+
+      showLoader("Extracting lab sheet biomarkers...");
+      try {
+        const res = await request('/analyze-report', {
+          method: 'POST',
+          body: formData,
+          isFormData: true
+        });
+        document.getElementById('report-result-container').classList.remove('hidden');
+        document.getElementById('report-markdown-body').innerHTML = formatMarkdown(res.analysis);
+        showToast("Lab values explained!");
+        lucide.createIcons();
+      } catch (err) {
+        showToast(err.message || "Failed to parse report document. Make sure PDF has selectable text.", "error");
+      } finally {
+        hideLoader();
+      }
+    };
+
+    // Health Tracker Screen
+    const renderTrackerScreen = () => {
+      return `
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+          
+          <div class="md:col-span-8 glass-card p-6 md:p-8 rounded-3xl border-white/20 dark:border-slate-800 shadow-xl space-y-6">
+            <div class="space-y-1 border-b border-slate-100 dark:border-slate-800 pb-4">
+              <h3 class="font-outfit font-extrabold text-lg text-slate-800 dark:text-white flex items-center gap-2">
+                <i data-lucide="check-circle" class="text-sky-500 h-5 w-5 animate-pulse"></i>
+                Log Daily Metrics
+              </h3>
+              <p class="text-xs text-slate-400">Save water, workout cycles, rest hours, and current weight today.</p>
+            </div>
+
+            <div class="space-y-6">
+              
+              <!-- Water quick add -->
+              <div class="p-4 rounded-xl bg-sky-500/5 border border-sky-500/10 flex items-center justify-between gap-4">
+                <div class="flex items-center gap-2.5">
+                  <i data-lucide="droplet" class="text-sky-500 h-5 w-5"></i>
+                  <div>
+                    <h5 class="font-outfit font-bold text-xs text-slate-800 dark:text-white">Hydration Intake</h5>
+                    <p class="text-[9px] text-slate-400">Current: ${state.todayTrack.water_intake} ml</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button onclick="changeWaterLog(-250)" class="p-1 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="minus" class="h-3.5 w-3.5 text-slate-400"></i></button>
+                  <span class="font-bold text-xs text-slate-800 dark:text-white min-w-[50px] text-center">${state.todayTrack.water_intake}ml</span>
+                  <button onclick="changeWaterLog(250)" class="p-1 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="plus" class="h-3.5 w-3.5 text-slate-400"></i></button>
+                  <button onclick="changeWaterLog(250)" class="py-1 px-2.5 rounded bg-sky-500 text-white text-[9px] font-bold">+250ml</button>
+                  <button onclick="changeWaterLog(500)" class="py-1 px-2.5 rounded bg-blue-500 text-white text-[9px] font-bold">+500ml</button>
+                </div>
+              </div>
+
+              <!-- General inputs -->
+              <div class="grid grid-cols-3 gap-4">
+                <div class="space-y-1.5 p-4 rounded-xl bg-royal-500/5 border border-royal-500/10">
+                  <label class="text-[9px] font-bold text-royal-500 uppercase">Sleep Hours</label>
+                  <input type="number" step="0.5" id="track-sleep" value="${state.todayTrack.sleep_hours}" class="w-full py-2 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold" />
+                </div>
+                <div class="space-y-1.5 p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/10">
+                  <label class="text-[9px] font-bold text-emerald-500 uppercase">Workout Mins</label>
+                  <input type="number" id="track-exercise" value="${state.todayTrack.exercise_minutes}" class="w-full py-2 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold" />
+                </div>
+                <div class="space-y-1.5 p-4 rounded-xl bg-blue-500/5 border border-blue-500/10">
+                  <label class="text-[9px] font-bold text-blue-500 uppercase">Body Weight (kg)</label>
+                  <input type="number" step="0.1" id="track-weight" value="${state.todayTrack.weight}" class="w-full py-2 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold" />
+                </div>
+              </div>
+
+              <button onclick="handleSaveTrackingStats()" class="w-full py-3 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-bold text-xs shadow-md">
+                Log Achievements Today
+              </button>
+
+            </div>
+          </div>
+
+          <!-- Target Parameters -->
+          <div class="md:col-span-4 glass-card p-6 rounded-3xl border-white/20 dark:border-slate-800 shadow-xl space-y-4">
+            <h4 class="font-outfit font-bold text-sm text-slate-850 dark:text-white pb-3 border-b border-slate-100">Config Target Goals</h4>
+            <div class="space-y-3">
+              <div class="space-y-1">
+                <label class="text-[9px] font-bold text-slate-400 block uppercase">Hydration Goal (ml)</label>
+                <input type="number" id="goal-water" value="${state.todayTrack.goals.water}" class="w-full py-1.5 px-3 rounded-lg border border-slate-200 text-xs font-bold" />
+              </div>
+              <div class="space-y-1">
+                <label class="text-[9px] font-bold text-slate-400 block uppercase">Rest Target (hrs)</label>
+                <input type="number" step="0.5" id="goal-sleep" value="${state.todayTrack.goals.sleep}" class="w-full py-1.5 px-3 rounded-lg border border-slate-200 text-xs font-bold" />
+              </div>
+              <div class="space-y-1">
+                <label class="text-[9px] font-bold text-slate-400 block uppercase">Workout Target (mins)</label>
+                <input type="number" id="goal-exercise" value="${state.todayTrack.goals.exercise}" class="w-full py-1.5 px-3 rounded-lg border border-slate-200 text-xs font-bold" />
+              </div>
+            </div>
+          </div>
+
+        </div>
+      `;
+    };
+
+    const changeWaterLog = (amt) => {
+      state.todayTrack.water_intake = Math.max(0, state.todayTrack.water_intake + amt);
+      navigateTo('tracker');
+    };
+
+    const handleSaveTrackingStats = async () => {
+      const sleep_hours = parseFloat(document.getElementById('track-sleep').value) || 0;
+      const exercise_minutes = parseInt(document.getElementById('track-exercise').value) || 0;
+      const weight = parseFloat(document.getElementById('track-weight').value) || 0;
+
+      const waterGoal = parseInt(document.getElementById('goal-water').value) || 2500;
+      const sleepGoal = parseFloat(document.getElementById('goal-sleep').value) || 8.0;
+      const exerciseGoal = parseInt(document.getElementById('goal-exercise').value) || 30;
+
+      showLoader("Logging daily wellness accomplishments...");
+      try {
+        const res = await request('/health-track', {
+          method: 'POST',
+          body: {
+            water_intake: state.todayTrack.water_intake,
+            sleep_hours,
+            exercise_minutes,
+            weight: weight > 0 ? weight : null,
+            goals: { water: waterGoal, sleep: sleepGoal, exercise: exerciseGoal }
+          }
+        });
+        
+        state.todayTrack = res.track;
+        hideLoader(); // Dismiss loader on successful logging!
+        showToast("Wellness achievements logged successfully!");
+        navigateTo('dashboard');
+      } catch (err) {
+        showToast(err.message || "Failed to log health data.", "error");
+        hideLoader();
+      }
+    };
+
+    // History Log Screen
+    const renderHistoryScreen = () => {
+      // Lazy fetch history logs if empty
+      if (state.historyItems.length === 0) {
+        setTimeout(async () => {
+          try {
+            const logs = await request('/history');
+            state.historyItems = logs;
+            renderApp();
+          } catch(e){}
+        }, 100);
+      }
+
+      return `
+        <div class="glass-card p-6 md:p-8 rounded-3xl border-white/20 dark:border-slate-800 shadow-xl space-y-6">
+          <div class="space-y-1 border-b border-slate-100 dark:border-slate-800 pb-4">
+            <h3 class="font-outfit font-extrabold text-lg text-slate-800 dark:text-white flex items-center gap-2">
+              <i data-lucide="history" class="text-sky-500 h-5 w-5"></i>
+              Medical History Archive
+            </h3>
+            <p class="text-xs text-slate-400">View past symptom diagnostics, AI recipes, and lab summaries.</p>
+          </div>
+
+          <div class="space-y-3">
+            ${state.historyItems.length === 0 ? `
+              <div class="text-center py-10 text-slate-400 font-semibold text-xs border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+                No past logs successfully registered. Generate analyses to build history!
+              </div>
+            ` : state.historyItems.map(item => `
+              <div class="p-4 rounded-xl border border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/10 flex items-center justify-between">
+                <div>
+                  <span class="text-[9px] uppercase font-bold bg-sky-500/10 text-sky-500 px-2 py-0.5 rounded-full">${item.type}</span>
+                  <h4 class="font-outfit font-bold text-xs text-slate-800 dark:text-white mt-1.5 truncate max-w-sm md:max-w-md">${item.title}</h4>
+                  <span class="text-[9px] text-slate-400 mt-1 block">${new Date(item.created_at).toLocaleDateString()}</span>
+                </div>
+                <button onclick="handleDeleteHistoryItem(${item.id})" class="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-400 hover:text-rose-500 transition-all">
+                  <i data-lucide="trash-2" class="h-4.5 w-4.5"></i>
+                </button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    };
+
+    const handleDeleteHistoryItem = async (id) => {
+      if (!confirm("Delete this history record?")) return;
+      showLoader("Deleting history log...");
+      try {
+        await request(`/history/${id}`, { method: 'DELETE' });
+        state.historyItems = state.historyItems.filter(i => i.id !== id);
+        showToast("Record removed!");
+        renderApp();
+      } catch (err) {
+        showToast("Failed to delete record.", "error");
+      } finally {
+        hideLoader();
+      }
+    };
+
+    // User Profile Screen
+    const renderProfileScreen = () => `
+      <div class="glass-card p-6 md:p-8 rounded-3xl border-white/20 dark:border-slate-800 shadow-xl space-y-6">
+        <div class="space-y-1 border-b border-slate-100 dark:border-slate-800 pb-4">
+          <h3 class="font-outfit font-extrabold text-lg text-slate-800 dark:text-white flex items-center gap-2">
+            <i data-lucide="user" class="text-sky-500 h-5 w-5 animate-pulse"></i>
+            User Profile Configurations
+          </h3>
+          <p class="text-xs text-slate-400">Modify physical stats and chronic medical reports here.</p>
+        </div>
+
+        <form onsubmit="handleProfileUpdate(event)" class="space-y-5">
+          <div class="grid grid-cols-2 gap-4">
+            <div class="space-y-1.5">
+              <label class="text-[10px] font-bold text-slate-400 block uppercase">Full Name</label>
+              <input type="text" id="prof-name" required value="${state.user?.name || ''}" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none" />
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-[10px] font-bold text-slate-400 block uppercase">Age</label>
+              <input type="number" id="prof-age" value="${state.user?.age || ''}" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-4">
+            <div class="space-y-1.5">
+              <label class="text-[10px] font-bold text-slate-400 block uppercase">Gender</label>
+              <input type="text" id="prof-gender" value="${state.user?.gender || ''}" placeholder="Male/Female" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none" />
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-[10px] font-bold text-slate-400 block uppercase">Height (cm)</label>
+              <input type="number" id="prof-height" value="${state.user?.height || ''}" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none" />
+            </div>
+            <div class="space-y-1.5">
+              <label class="text-[10px] font-bold text-slate-400 block uppercase">Weight (kg)</label>
+              <input type="number" id="prof-weight" value="${state.user?.weight || ''}" class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none" />
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="text-[10px] font-bold text-slate-400 block uppercase">Chronic Conditions / Illnesses / Allergies</label>
+            <textarea id="prof-history" rows="3" placeholder="Asthma, allergies, chronic hypertension, etc." class="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/50 text-xs font-semibold outline-none focus:ring-2 focus:ring-sky-500 transition-all">${state.user?.medical_history || ''}</textarea>
+          </div>
+
+          <button type="submit" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-bold text-xs shadow-md">
+            Save Profile Configurations
+          </button>
+        </form>
+      </div>
+    `;
+
+    const handleProfileUpdate = async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('prof-name').value;
+      const age = document.getElementById('prof-age').value;
+      const gender = document.getElementById('prof-gender').value;
+      const height = document.getElementById('prof-height').value;
+      const weight = document.getElementById('prof-weight').value;
+      const medical_history = document.getElementById('prof-history').value;
+
+      showLoader("Syncing health factors safely...");
+      try {
+        const res = await request('/profile', {
+          method: 'PUT',
+          body: {
+            name,
+            age: age ? parseInt(age) : null,
+            gender: gender || null,
+            height: height ? parseFloat(height) : null,
+            weight: weight ? parseFloat(weight) : null,
+            medical_history
+          }
+        });
+        state.user = res.user;
+        hideLoader(); // Dismiss loader on successful profile sync!
+        showToast("Profile settings sync successfully!");
+        navigateTo('dashboard');
+      } catch (err) {
+        showToast(err.message || "Failed to update profile settings.", "error");
+        hideLoader();
+      }
+    };
+  </script>
+</body>
+</html>
